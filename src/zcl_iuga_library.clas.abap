@@ -16,6 +16,9 @@ CLASS zcl_iuga_library DEFINITION PUBLIC FINAL CREATE PUBLIC.
     METHODS save_books
       IMPORTING it_books     TYPE ty_t_books
       RETURNING VALUE(rv_ok) TYPE abap_bool.
+    METHODS delete_books
+      IMPORTING it_books     TYPE ty_t_books
+      RETURNING VALUE(rv_ok) TYPE abap_bool.
     CLASS-METHODS RUN IMPORTING IV_ROLE TYPE TY_ROLE.
 
   PRIVATE SECTION.
@@ -169,5 +172,65 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
     IF is_book-available_quantity > is_book-total_quantity.
       rv_error = |{ lv_name }: available quantity cannot exceed total quantity.|.
     ENDIF.
+  ENDMETHOD.
+
+
+  METHOD delete_books.
+    DATA lt_to_delete TYPE ty_t_books.
+    DATA lv_answer    TYPE c LENGTH 1.
+
+    rv_ok = abap_false.
+
+    IF it_books IS INITIAL.
+      MESSAGE 'Select at least one book to delete.' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    DATA(lv_text) = COND string(
+      WHEN lines( it_books ) = 1
+      THEN |Delete the book "{ it_books[ 1 ]-title }"?|
+      ELSE |Delete the { lines( it_books ) } selected books?| ).
+
+    CALL FUNCTION 'POPUP_TO_CONFIRM'
+      EXPORTING
+        titlebar              = 'Confirm deletion'
+        text_question         = lv_text
+        text_button_1         = 'Delete'
+        text_button_2         = 'Cancel'
+        default_button        = '2'
+        display_cancel_button = abap_false
+      IMPORTING
+        answer                = lv_answer
+      EXCEPTIONS
+        text_not_found        = 1
+        OTHERS                = 2.
+
+    IF sy-subrc <> 0 OR lv_answer <> '1'.
+      RETURN.    " user cancelled
+    ENDIF.
+
+    " Only rows that exist in the database need a DELETE
+    LOOP AT it_books INTO DATA(ls_book).
+      IF line_exists( mt_books_db[ isbn = ls_book-isbn ] ).
+        APPEND ls_book TO lt_to_delete.
+      ENDIF.
+    ENDLOOP.
+
+    IF lt_to_delete IS NOT INITIAL.
+      DELETE ziuga_lib_book FROM TABLE @lt_to_delete.
+      IF sy-subrc <> 0.
+        ROLLBACK WORK.
+        MESSAGE 'Deleting failed.' TYPE 'S' DISPLAY LIKE 'E'.
+        RETURN.
+      ENDIF.
+      COMMIT WORK.
+
+      LOOP AT lt_to_delete INTO ls_book.
+        DELETE mt_books_db WHERE isbn = ls_book-isbn.
+      ENDLOOP.
+    ENDIF.
+
+    rv_ok = abap_true.
+    MESSAGE 'Book(s) deleted successfully.' TYPE 'S'.
   ENDMETHOD.
 ENDCLASS.

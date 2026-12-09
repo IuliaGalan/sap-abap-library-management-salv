@@ -17,6 +17,8 @@ CLASS zcl_iuga_library DEFINITION PUBLIC FINAL CREATE PUBLIC.
     DATA mo_alv   TYPE REF TO cl_salv_table.
 
     METHODS adjust_columns.
+    METHODS prepare_alv.
+
 ENDCLASS.
 
 
@@ -54,20 +56,8 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
 
 
   METHOD display.
-    TRY.
-        cl_salv_table=>factory(
-          IMPORTING r_salv_table = mo_alv
-          CHANGING  t_table      = mt_books ).
-
-        mo_alv->get_functions( )->set_all( abap_true ).
-        mo_alv->get_columns( )->set_optimize( abap_true ).
-        mo_alv->get_display_settings( )->set_striped_pattern( abap_true ).
-
-        adjust_columns( ).
-        mo_alv->display( ).
-      CATCH cx_salv_msg INTO DATA(lx_msg).
-        MESSAGE lx_msg TYPE 'E'.
-    ENDTRY.
+    prepare_alv( ).
+    mo_alv->display( ).
   ENDMETHOD.
 
 
@@ -82,5 +72,22 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
     DATA(LO_LIB) = NEW ZCL_IUGA_LIBRARY( IV_ROLE ).
     LO_LIB->READ_BOOKS( ).
     LO_LIB->DISPLAY( ).
+  ENDMETHOD.
+
+
+  METHOD prepare_alv.
+    TRY.
+        cl_salv_table=>factory(
+          IMPORTING r_salv_table = mo_alv
+          CHANGING  t_table      = mt_books ).
+
+        mo_alv->get_functions( )->set_all( abap_true ).
+        mo_alv->get_columns( )->set_optimize( abap_true ).
+        mo_alv->get_display_settings( )->set_striped_pattern( abap_true ).
+
+        adjust_columns( ).
+      CATCH cx_salv_msg INTO DATA(lx_msg).
+        MESSAGE lx_msg TYPE 'E'.
+    ENDTRY.
   ENDMETHOD.
 ENDCLASS.

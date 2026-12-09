@@ -19,6 +19,8 @@ CLASS zcl_iuga_library DEFINITION PUBLIC FINAL CREATE PUBLIC.
     METHODS delete_books
       IMPORTING it_books     TYPE ty_t_books
       RETURNING VALUE(rv_ok) TYPE abap_bool.
+    METHODS show_editable_grid
+      IMPORTING iv_container TYPE c.
     CLASS-METHODS RUN IMPORTING IV_ROLE TYPE TY_ROLE.
 
   PRIVATE SECTION.
@@ -26,6 +28,11 @@ CLASS zcl_iuga_library DEFINITION PUBLIC FINAL CREATE PUBLIC.
     DATA mt_books TYPE STANDARD TABLE OF ziuga_lib_book WITH DEFAULT KEY.
     DATA mo_alv   TYPE REF TO cl_salv_table.
     DATA mt_books_db TYPE ty_t_books.
+    DATA mo_container TYPE REF TO cl_gui_custom_container.
+    DATA mo_grid      TYPE REF TO cl_gui_alv_grid.
+
+    METHODS build_fieldcat
+      RETURNING VALUE(rt_fcat) TYPE lvc_t_fcat.
 
     METHODS adjust_columns.
     METHODS prepare_alv.
@@ -232,5 +239,71 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
 
     rv_ok = abap_true.
     MESSAGE 'Book(s) deleted successfully.' TYPE 'S'.
+  ENDMETHOD.
+
+
+    METHOD build_fieldcat.
+    CALL FUNCTION 'LVC_FIELDCATALOG_MERGE'
+      EXPORTING
+        i_structure_name = 'ZIUGA_LIB_BOOK'
+      CHANGING
+        ct_fieldcat      = rt_fcat
+      EXCEPTIONS
+        OTHERS           = 1.
+
+    LOOP AT rt_fcat ASSIGNING FIELD-SYMBOL(<ls_fcat>).
+      DATA(lv_text) = SWITCH string( <ls_fcat>-fieldname
+        WHEN 'ISBN'               THEN 'ISBN'
+        WHEN 'TITLE'              THEN 'Title'
+        WHEN 'AUTHOR'             THEN 'Author'
+        WHEN 'CATEGORY'           THEN 'Category'
+        WHEN 'PUBLICATION_YEAR'   THEN 'Publication Year'
+        WHEN 'TOTAL_QUANTITY'     THEN 'Total Quantity'
+        WHEN 'AVAILABLE_QUANTITY' THEN 'Available Quantity'
+        WHEN 'LOCATION'           THEN 'Location'
+        ELSE '' ).
+
+      IF lv_text IS NOT INITIAL.
+        <ls_fcat>-coltext   = lv_text.
+        <ls_fcat>-scrtext_s = lv_text.
+        <ls_fcat>-scrtext_m = lv_text.
+        <ls_fcat>-scrtext_l = lv_text.
+      ENDIF.
+
+      IF <ls_fcat>-fieldname = 'MANDT'.
+        <ls_fcat>-no_out = abap_true.
+      ENDIF.
+
+      " Editable: everything except ISBN (key) and Available Quantity (derived)
+      <ls_fcat>-edit = xsdbool(
+           <ls_fcat>-fieldname = 'TITLE'
+        OR <ls_fcat>-fieldname = 'AUTHOR'
+        OR <ls_fcat>-fieldname = 'CATEGORY'
+        OR <ls_fcat>-fieldname = 'PUBLICATION_YEAR'
+        OR <ls_fcat>-fieldname = 'TOTAL_QUANTITY'
+        OR <ls_fcat>-fieldname = 'LOCATION' ).
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD show_editable_grid.
+    IF mo_grid IS BOUND.
+      RETURN.                      " created only once
+    ENDIF.
+
+    mo_container = NEW cl_gui_custom_container( container_name = iv_container ).
+    mo_grid      = NEW cl_gui_alv_grid( i_parent = mo_container ).
+
+    DATA(ls_layout) = VALUE lvc_s_layo( zebra      = abap_true
+                                        cwidth_opt = abap_true
+                                        sel_mode   = 'A' ).
+    DATA(lt_fcat) = build_fieldcat( ).
+
+    mo_grid->set_table_for_first_display(
+      EXPORTING is_layout       = ls_layout
+      CHANGING  it_outtab       = mt_books
+                it_fieldcatalog = lt_fcat ).
+
+    mo_grid->register_edit_event( i_event_id = cl_gui_alv_grid=>mc_evt_modified ).
   ENDMETHOD.
 ENDCLASS.

@@ -9,6 +9,7 @@ CLASS zcl_iuga_library DEFINITION PUBLIC FINAL CREATE PUBLIC.
     METHODS constructor IMPORTING iv_role TYPE ty_role.
     METHODS read_books.
     METHODS display.
+    CLASS-METHODS RUN IMPORTING IV_ROLE TYPE TY_ROLE.
 
   PRIVATE SECTION.
     DATA mv_role  TYPE ty_role.
@@ -74,5 +75,12 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
     SELECT * FROM ziuga_lib_book
       ORDER BY isbn
       INTO TABLE @mt_books.
+  ENDMETHOD.
+
+
+  METHOD RUN.
+    DATA(LO_LIB) = NEW ZCL_IUGA_LIBRARY( IV_ROLE ).
+    LO_LIB->READ_BOOKS( ).
+    LO_LIB->DISPLAY( ).
   ENDMETHOD.
 ENDCLASS.

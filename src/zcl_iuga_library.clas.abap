@@ -23,6 +23,12 @@ CLASS zcl_iuga_library DEFINITION PUBLIC FINAL CREATE PUBLIC.
       IMPORTING iv_container TYPE c.
     METHODS confirm_exit
       RETURNING VALUE(rv_leave) TYPE abap_bool.
+    METHODS borrow_book
+      IMPORTING iv_isbn      TYPE ziuga_lib_book-isbn
+      RETURNING VALUE(rv_ok) TYPE abap_bool.
+    METHODS return_book
+      IMPORTING iv_isbn      TYPE ziuga_lib_book-isbn
+      RETURNING VALUE(rv_ok) TYPE abap_bool.
     CLASS-METHODS RUN IMPORTING IV_ROLE TYPE TY_ROLE.
 
   PRIVATE SECTION.
@@ -539,5 +545,127 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
       SORT mt_books BY isbn.
     ENDIF.
     refresh_grid( ).
+  ENDMETHOD.
+
+
+  METHOD borrow_book.
+    DATA ls_loan TYPE ziuga_lib_loan.
+
+    rv_ok = abap_false.
+
+    SELECT SINGLE title, available_quantity
+      FROM ziuga_lib_book
+      WHERE isbn = @iv_isbn
+      INTO @DATA(ls_book).
+    IF sy-subrc <> 0.
+      MESSAGE 'Book not found.' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    " One active loan per student and book
+    SELECT SINGLE loan_id FROM ziuga_lib_loan
+      WHERE student_id = @sy-uname
+        AND isbn       = @iv_isbn
+        AND status     = 'B'
+      INTO @DATA(lv_existing).
+    IF sy-subrc = 0.
+      MESSAGE |You have already borrowed "{ ls_book-title }".|
+              TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    IF ls_book-available_quantity <= 0.
+      MESSAGE |"{ ls_book-title }" is not available: all copies are borrowed.|
+              TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    TRY.
+        ls_loan-loan_id = cl_system_uuid=>create_uuid_c32_static( ).
+      CATCH cx_uuid_error.
+        MESSAGE 'Could not create the loan record.' TYPE 'S' DISPLAY LIKE 'E'.
+        RETURN.
+    ENDTRY.
+
+    " Atomic decrease: only succeeds while at least one copy is left
+    UPDATE ziuga_lib_book
+      SET available_quantity = available_quantity - 1
+      WHERE isbn = @iv_isbn
+        AND available_quantity > 0.
+    IF sy-subrc <> 0.
+      ROLLBACK WORK.
+      MESSAGE |"{ ls_book-title }" is not available: all copies are borrowed.|
+              TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    ls_loan-student_id  = sy-uname.
+    ls_loan-isbn        = iv_isbn.
+    ls_loan-borrow_date = sy-datum.
+    ls_loan-status      = 'B'.
+
+    INSERT ziuga_lib_loan FROM @ls_loan.
+    IF sy-subrc <> 0.
+      ROLLBACK WORK.
+      MESSAGE 'Borrowing failed.' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    COMMIT WORK.
+    rv_ok = abap_true.
+    MESSAGE |You borrowed "{ ls_book-title }". Copies left: { ls_book-available_quantity - 1 }.|
+            TYPE 'S'.
+  ENDMETHOD.
+
+
+    METHOD return_book.
+    rv_ok = abap_false.
+
+    SELECT SINGLE title, total_quantity
+      FROM ziuga_lib_book
+      WHERE isbn = @iv_isbn
+      INTO @DATA(ls_book).
+    IF sy-subrc <> 0.
+      MESSAGE 'Book not found.' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    " Only a book that this student has borrowed can be returned
+    SELECT SINGLE loan_id FROM ziuga_lib_loan
+      WHERE student_id = @sy-uname
+        AND isbn       = @iv_isbn
+        AND status     = 'B'
+      INTO @DATA(lv_loan_id).
+    IF sy-subrc <> 0.
+      MESSAGE |You have not borrowed "{ ls_book-title }", so there is nothing to return.|
+              TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    " Increase by 1, but never above the total quantity
+    UPDATE ziuga_lib_book
+      SET available_quantity = available_quantity + 1
+      WHERE isbn = @iv_isbn
+        AND available_quantity < @ls_book-total_quantity.
+    IF sy-subrc <> 0.
+      ROLLBACK WORK.
+      MESSAGE |Cannot return "{ ls_book-title }": all copies are already in the library.|
+              TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    UPDATE ziuga_lib_loan
+      SET status      = 'R',
+          return_date = @sy-datum
+      WHERE loan_id = @lv_loan_id.
+    IF sy-subrc <> 0.
+      ROLLBACK WORK.
+      MESSAGE 'Returning failed.' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    COMMIT WORK.
+    rv_ok = abap_true.
+    MESSAGE |You returned "{ ls_book-title }".| TYPE 'S'.
   ENDMETHOD.
 ENDCLASS.

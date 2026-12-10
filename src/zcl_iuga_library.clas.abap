@@ -61,6 +61,20 @@ CLASS zcl_iuga_library DEFINITION PUBLIC FINAL CREATE PUBLIC.
     METHODS adjust_columns.
     METHODS prepare_alv.
 
+    TYPES: BEGIN OF ty_book_display.
+        INCLUDE TYPE ziuga_lib_book.
+    TYPES:   color TYPE lvc_t_scol,
+           END OF ty_book_display.
+    TYPES ty_t_display TYPE STANDARD TABLE OF ty_book_display WITH DEFAULT KEY.
+
+    DATA mt_display TYPE ty_t_display.
+
+    METHODS build_display.
+
+    METHODS on_double_click
+      FOR EVENT double_click OF cl_salv_events_table
+      IMPORTING row column.
+
 ENDCLASS.
 
 
@@ -120,17 +134,26 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
 
   METHOD prepare_alv.
     TRY.
+        build_display( ).                                     " NOU
+
         cl_salv_table=>factory(
           IMPORTING r_salv_table = mo_alv
-          CHANGING  t_table      = mt_books ).
+          CHANGING  t_table      = mt_display ).              " era mt_books
 
         mo_alv->get_functions( )->set_all( abap_true ).
+
+        IF mv_role = gc_role-student.                         " NOU
+          SET HANDLER on_double_click FOR mo_alv->get_event( ).
+        ENDIF.
+
         mo_alv->get_columns( )->set_optimize( abap_true ).
         mo_alv->get_display_settings( )->set_striped_pattern( abap_true ).
 
         adjust_columns( ).
-      CATCH cx_salv_msg INTO DATA(lx_msg).
-        MESSAGE lx_msg TYPE 'E'.
+
+        mo_alv->get_columns( )->set_color_column( 'COLOR' ).  " NOU
+      CATCH cx_salv_error INTO DATA(lx_error).                " era cx_salv_msg
+        MESSAGE lx_error->get_text( ) TYPE 'E'.
     ENDTRY.
   ENDMETHOD.
 
@@ -667,5 +690,75 @@ CLASS ZCL_IUGA_LIBRARY IMPLEMENTATION.
     COMMIT WORK.
     rv_ok = abap_true.
     MESSAGE |You returned "{ ls_book-title }".| TYPE 'S'.
+  ENDMETHOD.
+
+
+  METHOD build_display.
+    DATA ls_row TYPE ty_book_display.
+    DATA ls_col TYPE lvc_s_scol.
+
+    CLEAR mt_display.
+    LOOP AT mt_books INTO DATA(ls_book).
+      CLEAR: ls_row, ls_col.
+      MOVE-CORRESPONDING ls_book TO ls_row.
+
+      ls_col-fname     = 'AVAILABLE_QUANTITY'.
+      ls_col-color-int = 0.
+      ls_col-color-inv = 0.
+      IF ls_book-available_quantity >= 10.
+        ls_col-color-col = 5.   " green
+      ELSEIF ls_book-available_quantity >= 1.
+        ls_col-color-col = 3.   " yellow
+      ELSE.
+        ls_col-color-col = 6.   " red
+      ENDIF.
+
+      APPEND ls_col TO ls_row-color.
+      APPEND ls_row TO mt_display.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD on_double_click.
+    DATA lv_answer TYPE c LENGTH 1.
+    DATA lv_done   TYPE abap_bool.
+
+    READ TABLE mt_books INTO DATA(ls_book) INDEX row.
+    IF sy-subrc <> 0.
+      RETURN.
+    ENDIF.
+
+    CALL FUNCTION 'POPUP_TO_CONFIRM'
+      EXPORTING
+        titlebar              = 'Borrow or return'
+        text_question         = |{ ls_book-title }: what do you want to do?|
+        text_button_1         = 'Borrow'
+        text_button_2         = 'Return'
+        default_button        = '1'
+        display_cancel_button = abap_true
+      IMPORTING
+        answer                = lv_answer
+      EXCEPTIONS
+        OTHERS                = 1.
+
+    CASE lv_answer.
+      WHEN '1'.
+        lv_done = borrow_book( ls_book-isbn ).
+      WHEN '2'.
+        lv_done = return_book( ls_book-isbn ).
+      WHEN OTHERS.
+        RETURN.
+    ENDCASE.
+
+ " Always redraw, so colours stay correct after success and after errors
+    read_books( ).
+    build_display( ).
+    TRY.
+        mo_alv->get_columns( )->set_color_column( 'COLOR' ).
+      CATCH cx_salv_data_error.
+        " ignored
+    ENDTRY.
+    mo_alv->refresh( refresh_mode = if_salv_c_refresh=>full ).
+
   ENDMETHOD.
 ENDCLASS.
